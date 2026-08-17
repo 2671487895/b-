@@ -20,6 +20,13 @@ test("Bilibili transcript relay is bound to the requested tab", () => {
   );
 });
 
+test("relay preserves a content-script failure envelope", () => {
+  assert.match(
+    background,
+    /if \(response\?\.success === false\) \{\s*sendResponse\(response\);\s*return;/,
+  );
+});
+
 test("Bilibili notes use trusted part cache keys and timestamp URLs", () => {
   const parsed = bilibili.parseBilibiliUrl(
     "https://www.bilibili.com/video/BV1xx411c7mD?p=2",

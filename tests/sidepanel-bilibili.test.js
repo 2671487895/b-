@@ -51,3 +51,14 @@ test("Bilibili initialization does not require a Supadata key", () => {
     /if \(!configStatus\.hasSupadataKey \|\| !configStatus\.hasAiKey\)/,
   );
 });
+
+test("Bilibili initialization stops on invalid video-info responses", () => {
+  assert.match(
+    sidepanel,
+    /resolveBilibiliVideoIdentity\(\s*described\.videoRef,\s*result\.response\.identity,\s*\)/,
+  );
+  assert.match(
+    sidepanel,
+    /else if \(currentPlatform === "bilibili"\) \{\s*showError\([\s\S]{0,200}result\?\.error[\s\S]{0,120}return;/,
+  );
+});

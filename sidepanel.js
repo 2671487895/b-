@@ -502,10 +502,28 @@ async function checkCurrentTab() {
           currentVideoDescription = result.response.description || "";
           currentVideoDuration = result.response.duration || 0;
           if (currentPlatform === "bilibili") {
-            currentVideoRef = result.response.identity;
+            const resolvedIdentity =
+              YTD_BILIBILI_PLATFORM.resolveBilibiliVideoIdentity(
+                described.videoRef,
+                result.response.identity,
+              );
+            if (!resolvedIdentity) {
+              showError(
+                "Could not read this Bilibili video",
+                "The video details were incomplete or did not match this page. Try Again.",
+              );
+              return;
+            }
+            currentVideoRef = resolvedIdentity;
             currentVideoId = currentVideoRef?.bvid || described.videoId;
             currentRouteKey = `${YTD_BILIBILI_PLATFORM.videoKey(currentVideoRef)}:p:${currentVideoRef.page}`;
           }
+        } else if (currentPlatform === "bilibili") {
+          showError(
+            "Could not read this Bilibili video",
+            result?.error || "The video details could not be loaded. Try Again.",
+          );
+          return;
         }
       } catch (e) {
         console.error("[YouTube Digest Panel] getVideoInfo error:", e);

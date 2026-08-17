@@ -486,6 +486,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         let response = await chrome.tabs.sendMessage(message.tabId, message.payload);
 
+        // Bilibili's content adapter returns its own success/failure envelope.
+        // Do not turn a reported failure into a successful relay response: the
+        // side panel must be able to stop before using incomplete identity data.
+        if (response?.success === false) {
+          sendResponse(response);
+          return;
+        }
+
           // For getVideoInfo, PREFER YouTube's own player data over the
           // DOM scrape. The player's videoDetails is canonical: its `author`
           // is always THIS video's channel and its `shortDescription` is the
