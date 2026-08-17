@@ -43,6 +43,7 @@ let currentTranscriptMode = "original";
 let translationGeneration = 0; // Invalidates responses from older UI modes/videos.
 let translationWorkCount = 0;
 let transcriptScrollObserver = null;
+let explainFeatureCleanup = null;
 // Stable keys include the video, source mode, language, and semantic segment ID.
 let transcriptParagraphCache = new Map();
 const TRANSLATION_MESSAGE_TIMEOUT_MS = 130_000;
@@ -1276,6 +1277,10 @@ function setupExplainFeature() {
   const transcriptList = document.getElementById("transcriptList");
   if (!transcriptList) return;
 
+  // Re-rendering the transcript used to leave document-level listeners behind.
+  // That made the Explain action unreliable after changing transcript modes.
+  explainFeatureCleanup?.();
+
   // Remove existing tooltip if any
   const existingTooltip = document.getElementById("explainTooltip");
   if (existingTooltip) existingTooltip.remove();
@@ -1284,7 +1289,7 @@ function setupExplainFeature() {
   const tooltip = document.createElement("div");
   tooltip.id = "explainTooltip";
   tooltip.className = "explain-tooltip";
-  tooltip.innerHTML = `<button class="explain-btn">💡 Explain</button>`;
+  tooltip.innerHTML = `<button class="explain-btn" type="button">💡 解释选中内容</button>`;
   tooltip.style.display = "none";
   document.body.appendChild(tooltip);
 
@@ -1303,36 +1308,49 @@ function setupExplainFeature() {
     event.stopPropagation();
   });
 
-  // Listen for text selection
-  document.addEventListener("mouseup", (e) => {
+  const updateSelection = () => {
     const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+      selectedText = "";
+      tooltip.style.display = "none";
+      return;
+    }
+    const range = selection.getRangeAt(0);
     const text = selection.toString().trim();
+    const isInTranscript = transcriptList.contains(range.commonAncestorContainer);
 
-    // Only show if selecting within transcript
-    const isInTranscript = transcriptList.contains(selection.anchorNode);
-
-    // Allow any selection length (removed 10+ char requirement)
     if (text.length > 0 && isInTranscript) {
-      selectedText = text;
+      // A focused explanation should be cheap and useful. Longer selection is
+      // still visible in the transcript, but this interaction is for a word,
+      // phrase, or short claim rather than an entire video.
+      selectedText = text.slice(0, 1200);
 
       // Position the tooltip near the selection
-      const range = selection.getRangeAt(0);
       const rect = range.getBoundingClientRect();
-
+      const left = Math.max(16, Math.min(window.innerWidth - 16, rect.left + rect.width / 2));
       tooltip.style.display = "block";
-      tooltip.style.top = `${rect.bottom + window.scrollY + 8}px`;
-      tooltip.style.left = `${rect.left + rect.width / 2}px`;
+      tooltip.style.top = `${Math.min(window.innerHeight - 16, rect.bottom + 8)}px`;
+      tooltip.style.left = `${left}px`;
     } else {
+      selectedText = "";
       tooltip.style.display = "none";
     }
-  });
+  };
+
+  // selectionchange also covers keyboard selection; pointerup makes the
+  // button appear promptly after a mouse drag in the narrow side panel.
+  document.addEventListener("selectionchange", updateSelection);
+  const handlePointerUp = () => setTimeout(updateSelection, 0);
+  transcriptList.addEventListener("pointerup", handlePointerUp);
 
   // Hide tooltip when clicking elsewhere
-  document.addEventListener("mousedown", (e) => {
+  const hideWhenOutside = (e) => {
     if (!tooltip.contains(e.target)) {
+      selectedText = "";
       tooltip.style.display = "none";
     }
-  });
+  };
+  document.addEventListener("mousedown", hideWhenOutside);
 
   // Handle explain button click
   tooltip
@@ -1345,12 +1363,21 @@ function setupExplainFeature() {
       tooltip.style.display = "none";
       await showExplanation(selectedText);
     });
+
+  explainFeatureCleanup = () => {
+    document.removeEventListener("selectionchange", updateSelection);
+    transcriptList.removeEventListener("pointerup", handlePointerUp);
+    document.removeEventListener("mousedown", hideWhenOutside);
+    tooltip.remove();
+    explainFeatureCleanup = null;
+  };
 }
 
 /**
  * Shows the explanation modal and fetches it from the configured AI provider.
  */
 async function showExplanation(selectedText) {
+  document.getElementById("explainModal")?.remove();
   // Create modal
   const modal = document.createElement("div");
   modal.id = "explainModal";
@@ -1358,14 +1385,14 @@ async function showExplanation(selectedText) {
   modal.innerHTML = `
     <div class="explain-modal">
       <div class="explain-modal-header">
-        <div class="explain-modal-title">Explain</div>
+          <div class="explain-modal-title">词语讲解</div>
         <button class="explain-modal-close" id="closeExplain">✕</button>
       </div>
       <div class="explain-selected-text">"${escapeHtml(selectedText.substring(0, 200))}${selectedText.length > 200 ? "..." : ""}"</div>
       <div class="explain-modal-content" id="explanationContent">
         <div class="explain-loading">
           <div class="loading-bar"></div>
-          <span>Analyzing...</span>
+            <span>正在请模型解释…</span>
         </div>
       </div>
     </div>
@@ -1374,8 +1401,8 @@ async function showExplanation(selectedText) {
   document.body.appendChild(modal);
 
   // Close handlers
-  document
-    .getElementById("closeExplain")
+  modal
+    .querySelector("#closeExplain")
     .addEventListener("click", () => modal.remove());
   modal.addEventListener("click", (e) => {
     if (e.target === modal) modal.remove();
@@ -1393,15 +1420,19 @@ async function showExplanation(selectedText) {
       videoTitle: currentVideoTitle,
     });
 
-    const contentDiv = document.getElementById("explanationContent");
+    const contentDiv = modal.querySelector("#explanationContent");
     if (result.success) {
       contentDiv.innerHTML = `<div class="explain-text">${escapeHtml(result.explanation).replace(/\n\n/g, "</p><p>").replace(/\n/g, "<br>")}</div>`;
     } else {
-      contentDiv.innerHTML = `<div class="explain-error">Failed to get explanation: ${escapeHtml(result.error)}</div>`;
+      const message = result.message || result.error || "Failed to get an explanation.";
+      contentDiv.innerHTML = `<div class="explain-error">${escapeHtml(message)}</div>${result.error === "NO_AI_KEY" ? '<button class="enhance-btn explain-open-settings" type="button">打开设置</button>' : ""}`;
+      modal
+        .querySelector(".explain-open-settings")
+        ?.addEventListener("click", () => chrome.runtime.sendMessage({ action: "openOptions" }));
     }
   } catch (error) {
-    const contentDiv = document.getElementById("explanationContent");
-    contentDiv.innerHTML = `<div class="explain-error">Error: ${escapeHtml(error.message)}</div>`;
+    const contentDiv = modal.querySelector("#explanationContent");
+    contentDiv.innerHTML = `<div class="explain-error">${escapeHtml(error.message || "无法连接到模型。")}</div>`;
   }
 }
 

@@ -7,6 +7,10 @@ const source = fs.readFileSync(
   path.resolve(__dirname, "..", "sidepanel.js"),
   "utf8",
 );
+const styles = fs.readFileSync(
+  path.resolve(__dirname, "..", "sidepanel.css"),
+  "utf8",
+);
 
 test("all timestamped transcript row clicks use the selection-aware seek helper", () => {
   assert.match(
@@ -50,4 +54,9 @@ test("the Explain tooltip preserves selection and contains pointer events", () =
     source,
     /\.addEventListener\("click", async \(event\) => \{\s+event\.preventDefault\(\);\s+event\.stopPropagation\(\);/,
   );
+  assert.match(source, /explainFeatureCleanup\?\.\(\);/);
+  assert.match(source, /document\.addEventListener\("selectionchange", updateSelection\)/);
+  assert.match(source, /transcriptList\.contains\(range\.commonAncestorContainer\)/);
+  assert.match(source, /result\.message \|\| result\.error/);
+  assert.match(styles, /\.explain-tooltip \{\s+position: fixed;/);
 });

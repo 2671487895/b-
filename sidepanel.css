@@ -1035,7 +1035,7 @@ body {
    EXPLAIN TOOLTIP & MODAL
    ============================================================ */
 .explain-tooltip {
-  position: absolute;
+  position: fixed;
   z-index: 1000;
   transform: translateX(-50%);
   animation: fadeIn 0.15s ease;

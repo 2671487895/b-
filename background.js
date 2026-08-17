@@ -1519,7 +1519,8 @@ async function handleExplainSelection(
     console.error("Explain selection error:", error);
     return {
       success: false,
-      error: error.message || "Failed to explain selection",
+      error: error.code || "EXPLANATION_FAILED",
+      message: error.message || "Failed to explain selection",
     };
   }
 }
