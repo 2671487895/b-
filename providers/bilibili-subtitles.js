@@ -480,6 +480,11 @@ var YTD_BILIBILI_SUBTITLES = (() => {
       : [];
   }
 
+  function isRestrictedPreview(index) {
+    const previewToast = String(index?.preview_toast || "");
+    return /购买|付费|大会员|充电|试看/.test(previewToast);
+  }
+
   async function fetchBilibiliMetadata(ref, options = {}) {
     const fetchImpl = options.fetchImpl || globalThis.fetch;
     if (typeof fetchImpl !== "function") {
@@ -543,6 +548,12 @@ var YTD_BILIBILI_SUBTITLES = (() => {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const tracks = subtitleTracksFromIndex(index);
       if (!tracks.length) {
+        if (isRestrictedPreview(index)) {
+          throw providerError(
+            "RESTRICTED_CONTENT",
+            "Bilibili did not expose subtitles for this paid or preview-only video. Open the full video or try a free video.",
+          );
+        }
         if (index?.need_login_subtitle) {
           throw providerError(
             "LOGIN_REQUIRED_FOR_SUBTITLE",
@@ -655,6 +666,7 @@ var YTD_BILIBILI_SUBTITLES = (() => {
     normalizeSubtitleBody,
     selectSubtitleTrack,
     normalizeSubtitleUrl,
+    isRestrictedPreview,
     resolveRequestLimits,
     fetchBilibiliMetadata,
     fetchBilibiliTranscript,

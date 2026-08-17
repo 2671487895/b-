@@ -251,6 +251,25 @@ test("distinguishes login-required subtitles from no native subtitles", async ()
   }
 });
 
+test("reports paid or preview-only videos separately from missing subtitles", async () => {
+  await assert.rejects(
+    provider.fetchBilibiliTranscript(ref(), {
+      fetchImpl: async (url) => {
+        if (url.includes("/x/web-interface/view")) {
+          return jsonResponse(metadata([{ page: 1, cid: 111 }]));
+        }
+        return jsonResponse(
+          indexPayload(null, {
+            preview_toast: "为创作付费，购买观看完整视频|购买观看",
+            subtitle: { subtitles: [] },
+          }),
+        );
+      },
+    }),
+    { code: "RESTRICTED_CONTENT" },
+  );
+});
+
 test("falls back from wbi subtitle index to v2 exactly once", async () => {
   let wbiCalls = 0;
   let v2Calls = 0;
