@@ -203,7 +203,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         .seekTo(message.seconds)
         .then(sendResponse)
         .catch((error) =>
-          sendResponse({ success: false, error: error.code || error.message }),
+          sendResponse({
+            success: false,
+            error: error.code || error.message,
+            message: error.message || error.code,
+          }),
         );
       return true;
     }
@@ -221,7 +225,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .fetchTranscript()
       .then(sendResponse)
       .catch((error) =>
-        sendResponse({ success: false, error: error.code || error.message }),
+        sendResponse({
+          success: false,
+          error: error.code || error.message,
+          message: error.message || error.code,
+        }),
       );
     return true;
   }
