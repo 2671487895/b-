@@ -62,6 +62,19 @@ function subtitleBody(text = "Hello") {
   return { body: [{ from: 1, to: 2.5, content: text }] };
 }
 
+function wbiNavPayload(overrides = {}) {
+  return {
+    code: 0,
+    data: {
+      wbi_img: {
+        img_url: "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
+        sub_url: "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png",
+      },
+      ...overrides,
+    },
+  };
+}
+
 function assertRequestSecurity(calls) {
   assert.ok(calls.length > 0);
   for (const call of calls) {
@@ -128,6 +141,7 @@ test("fetches a single-part transcript and never reads cookies", async () => {
         if (url.includes("/x/web-interface/view")) {
           return jsonResponse(metadata([{ page: 1, cid: 111, part: "Intro", duration: 90 }]));
         }
+        if (url.includes("/x/web-interface/nav")) return jsonResponse(wbiNavPayload());
         if (url.includes("/x/player/wbi/v2")) return jsonResponse(indexPayload());
         if (url.includes("aisubtitle.hdslb.com")) {
           return jsonResponse(subtitleBody("Hello world"));
@@ -148,6 +162,29 @@ test("fetches a single-part transcript and never reads cookies", async () => {
     global.document = originalDocument;
     global.chrome = originalChrome;
   }
+});
+
+test("signs the WBI subtitle index with rotating navigation keys", async () => {
+  const urls = [];
+  const result = await provider.fetchBilibiliTranscript(ref(2), {
+    now: () => 1702204169000,
+    fetchImpl: async (url) => {
+      urls.push(url);
+      if (url.includes("/x/web-interface/view")) {
+        return jsonResponse(metadata([{ page: 2, cid: 222, part: "P2", duration: 70 }]));
+      }
+      if (url.includes("/x/web-interface/nav")) return jsonResponse(wbiNavPayload());
+      if (url.includes("/x/player/wbi/v2")) return jsonResponse(indexPayload());
+      if (url.includes("aisubtitle.hdslb.com")) return jsonResponse(subtitleBody("Chinese AI"));
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+  assert.equal(result.transcriptText, "Chinese AI");
+  assert.equal(
+    urls.find((url) => url.includes("/x/player/wbi/v2")),
+    "https://api.bilibili.com/x/player/wbi/v2?bvid=BV1xx411c7mD&cid=222&wts=1702204169&w_rid=93a23318ed48b30257c334ce1776da2c",
+  );
+  assert.equal(urls.some((url) => url.includes("/x/player/v2?")), false);
 });
 
 test("selects the requested multi-part cid instead of top-level cid", async () => {
@@ -217,13 +254,17 @@ test("distinguishes login-required subtitles from no native subtitles", async ()
 test("falls back from wbi subtitle index to v2 exactly once", async () => {
   let wbiCalls = 0;
   let v2Calls = 0;
+  let signedWbiUrl = "";
   const result = await provider.fetchBilibiliTranscript(ref(), {
+    now: () => 1702204169000,
     fetchImpl: async (url) => {
       if (url.includes("/x/web-interface/view")) {
         return jsonResponse(metadata([{ page: 1, cid: 111 }]));
       }
+      if (url.includes("/x/web-interface/nav")) return jsonResponse(wbiNavPayload());
       if (url.includes("/x/player/wbi/v2")) {
         wbiCalls += 1;
+        signedWbiUrl = url;
         return jsonResponse({ message: "failed" }, 500);
       }
       if (url.includes("/x/player/v2")) {
@@ -236,6 +277,8 @@ test("falls back from wbi subtitle index to v2 exactly once", async () => {
   assert.equal(result.success, true);
   assert.equal(wbiCalls, 1);
   assert.equal(v2Calls, 1);
+  assert.match(signedWbiUrl, /[?&]wts=1702204169(?:&|$)/);
+  assert.match(signedWbiUrl, /[?&]w_rid=[a-f0-9]{32}(?:&|$)/);
 });
 
 test("normalizes, filters, and sorts subtitle body entries", () => {
@@ -425,20 +468,28 @@ test("gracefully omits abort signal when AbortController is unavailable", async 
   }
 });
 
-test("exports deterministic metadata and index URL helpers without WBI signing", () => {
+test("exports deterministic metadata and signed WBI index URL helpers", () => {
   assert.equal(
     provider.buildMetadataUrl(ref(2)),
     `https://api.bilibili.com/x/web-interface/view?bvid=${BV}`,
   );
-  const primary = provider.buildSubtitleIndexUrl(ref(2), 222);
-  const fallback = provider.buildSubtitleIndexUrl(ref(2), 222, true);
+  const mixinKey = provider.deriveWbiMixinKey(wbiNavPayload().data.wbi_img);
+  const primary = provider.buildSubtitleIndexUrl(ref(2), 222, {
+    mixinKey,
+    timestamp: 1702204169,
+  });
+  const fallback = "https://api.bilibili.com/x/player/v2?bvid=BV1xx411c7mD&cid=222";
   assert.equal(
     primary,
-    `https://api.bilibili.com/x/player/wbi/v2?bvid=${BV}&cid=222`,
+    `https://api.bilibili.com/x/player/wbi/v2?bvid=${BV}&cid=222&wts=1702204169&w_rid=93a23318ed48b30257c334ce1776da2c`,
   );
   assert.equal(
     fallback,
     `https://api.bilibili.com/x/player/v2?bvid=${BV}&cid=222`,
   );
-  assert.doesNotMatch(`${primary}${fallback}`, /w_rid|wts|SESSDATA|bili_jct/);
+  assert.throws(
+    () => provider.buildSubtitleIndexUrl(ref(2), 222),
+    { code: "WBI_SIGNATURE_ERROR" },
+  );
+  assert.doesNotMatch(`${primary}${fallback}`, /SESSDATA|bili_jct/);
 });
