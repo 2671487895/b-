@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "YouTube Digest",
+  "name": "YouTube Digest for YouTube & Bilibili",
   "version": "1.1.5",
   "minimum_chrome_version": "116",
-  "description": "Turn YouTube videos into learning resources with transcripts, bilingual translation, AI overviews, and notes.",
+  "description": "Turn YouTube and Bilibili videos into learning resources with transcripts, translation, AI overviews, and notes.",
   "permissions": ["sidePanel", "storage", "tabs", "scripting"],
   "host_permissions": [
     "https://www.youtube.com/*",
@@ -14,7 +14,7 @@
     "https://api.deepseek.com/*"
   ],
   "action": {
-    "default_title": "Open YouTube Digest",
+    "default_title": "Open YouTube Digest for YouTube & Bilibili",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

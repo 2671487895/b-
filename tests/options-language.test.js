@@ -30,8 +30,14 @@ function createLocalStorage() {
 }
 
 test("Settings copy covers English and Simplified Chinese", () => {
-  assert.equal(options.translate("en", "pageTitle"), "YouTube Digest Settings");
-  assert.equal(options.translate("zh-CN", "pageTitle"), "YouTube Digest 设置");
+  assert.equal(
+    options.translate("en", "pageTitle"),
+    "YouTube Digest for YouTube & Bilibili Settings",
+  );
+  assert.equal(
+    options.translate("zh-CN", "pageTitle"),
+    "YouTube Digest（YouTube 与哔哩哔哩）设置",
+  );
   assert.equal(options.translate("en", "saveSettings"), "Save settings");
   assert.equal(options.translate("zh-CN", "saveSettings"), "保存设置");
   assert.equal(
@@ -156,7 +162,9 @@ test("customization prompt switches languages and preserves technical values", (
   assert.match(html, /placeholder="Paste your DeepSeek key"/);
   assert.match(html, /https:\/\/dash\.supadata\.ai\/auth\/sign-up/);
   assert.match(html, /https:\/\/platform\.deepseek\.com\/api_keys/);
-  assert.ok(html.includes(`>${englishPrompt}</textarea>`));
+  assert.ok(
+    html.includes(`>${englishPrompt.replace("&", "&amp;")}</textarea>`),
+  );
   assert.match(chinesePrompt, /^请把当前本地 YouTube Digest 工作区改为使用/);
   assert.notEqual(chinesePrompt, englishPrompt);
   assert.match(
