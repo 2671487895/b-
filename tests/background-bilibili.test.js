@@ -27,6 +27,23 @@ test("relay preserves a content-script failure envelope", () => {
   );
 });
 
+test("subtitle CDN fetches are service-worker-only and host-validated", () => {
+  assert.match(background, /importScripts\("providers\/bilibili-subtitles\.js"\)/);
+  assert.match(
+    background,
+    /message\.action === "fetchBilibiliSubtitleResource"/,
+  );
+  assert.match(
+    background,
+    /supportedPlatformForUrl\(sender\.tab\?\.url\) !== "bilibili"/,
+  );
+  assert.match(
+    background,
+    /YTD_BILIBILI_SUBTITLES\.normalizeSubtitleUrl\(value\)/,
+  );
+  assert.match(background, /credentials: "omit"/);
+});
+
 test("Bilibili notes use trusted part cache keys and timestamp URLs", () => {
   const parsed = bilibili.parseBilibiliUrl(
     "https://www.bilibili.com/video/BV1xx411c7mD?p=2",

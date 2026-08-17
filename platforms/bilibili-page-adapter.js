@@ -15,8 +15,40 @@ var YTD_BILIBILI_PAGE_ADAPTER = (() => {
     const currentWindow = () => options.windowObj || globalThis.window;
     const currentDocument = () => options.documentObj || globalThis.document;
     const currentHref = () => String(currentWindow()?.location?.href || "");
+    const fetchSubtitleResourceViaBackground = async (url) => {
+      const runtime = globalThis.chrome?.runtime;
+      if (!runtime?.sendMessage) {
+        return globalThis.fetch(url, {
+          method: "GET",
+          credentials: "omit",
+          headers: { Accept: "application/json" },
+        });
+      }
+      const result = await runtime.sendMessage({
+        action: "fetchBilibiliSubtitleResource",
+        url,
+      });
+      if (!result?.success) {
+        throw new Error(result?.message || result?.error || "Subtitle resource request failed.");
+      }
+      const responseText = String(result.text || "");
+      const status = Number(result.status) || 0;
+      return {
+        ok: Boolean(result.ok),
+        status,
+        async text() {
+          return responseText;
+        },
+      };
+    };
     const fetchOptions = () => ({
       fetchImpl: options.fetchImpl,
+      // The Bilibili page APIs are fetched in-page to reuse its session. The
+      // signed subtitle CDN URL is fetched by the service worker, whose exact
+      // host permission avoids the CDN's content-script CORS rejection.
+      subtitleFetchImpl:
+        options.subtitleFetchImpl ||
+        (options.fetchImpl ? undefined : fetchSubtitleResourceViaBackground),
       timeoutMs: options.timeoutMs,
       maxResponseBytes: options.maxResponseBytes,
       maxSubtitleEntries: options.maxSubtitleEntries,

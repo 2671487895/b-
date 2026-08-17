@@ -15,11 +15,13 @@
 // chrome.storage.local and are never part of the extension source.
 importScripts("settings.js");
 importScripts("platforms/bilibili-platform.js");
+importScripts("providers/bilibili-subtitles.js");
 
 const DEBUG = false;
 const AI_PROVIDER_IDLE_TIMEOUT_MS = 50_000;
 const AI_PROVIDER_HARD_TIMEOUT_MS = 120_000;
 const AI_PROVIDER_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const BILIBILI_SUBTITLE_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const debugLog = (...args) => {
   if (DEBUG) console.log(...args);
 };
@@ -324,6 +326,19 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
  * This is like a switchboard — different "actions" trigger different handlers.
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.action === "fetchBilibiliSubtitleResource") {
+    handleBilibiliSubtitleResource(message.url, sender)
+      .then(sendResponse)
+      .catch((err) =>
+        sendResponse({
+          success: false,
+          error: "SUBTITLE_RESOURCE_ERROR",
+          message: err.message || "Bilibili subtitle resource request failed.",
+        }),
+      );
+    return true;
+  }
+
   // We need to return true to indicate we'll respond asynchronously
   if (message.action === "fetchTranscript") {
     handleTranscriptRequest(message)
@@ -581,6 +596,32 @@ async function getBoundVideoTab(tabId, expectedPlatform = null) {
     throw new Error("The bound tab is not the requested video platform.");
   }
   return { tab, platform };
+}
+
+async function handleBilibiliSubtitleResource(value, sender) {
+  if (supportedPlatformForUrl(sender.tab?.url) !== "bilibili") {
+    throw new Error("Subtitle resources may only be requested by a Bilibili video page.");
+  }
+  const subtitleUrl = YTD_BILIBILI_SUBTITLES.normalizeSubtitleUrl(value);
+  if (!subtitleUrl) {
+    throw new Error("Bilibili returned an unsupported subtitle resource URL.");
+  }
+  const response = await fetch(subtitleUrl, {
+    method: "GET",
+    credentials: "omit",
+    headers: { Accept: "application/json" },
+  });
+  const text = await response.text();
+  const byteLength = new TextEncoder().encode(text).byteLength;
+  if (byteLength > BILIBILI_SUBTITLE_MAX_RESPONSE_BYTES) {
+    throw new Error("Bilibili subtitle resource exceeded the byte limit.");
+  }
+  return {
+    success: true,
+    ok: response.ok,
+    status: response.status,
+    text,
+  };
 }
 
 async function handleTranscriptRequest(message) {

@@ -538,6 +538,7 @@ var YTD_BILIBILI_SUBTITLES = (() => {
 
   async function fetchSelectedSubtitle(
     fetchImpl,
+    subtitleFetchImpl,
     identity,
     preferredLanguages,
     initialIndex,
@@ -576,7 +577,7 @@ var YTD_BILIBILI_SUBTITLES = (() => {
 
       let response;
       try {
-        response = await fetchJson(fetchImpl, subtitleUrl, limits);
+        response = await fetchJson(subtitleFetchImpl, subtitleUrl, limits);
       } catch (_error) {
         throw providerError(
           "SUBTITLE_INDEX_ERROR",
@@ -628,6 +629,10 @@ var YTD_BILIBILI_SUBTITLES = (() => {
       throw providerError("METADATA_HTTP_ERROR", "No fetch implementation is available.");
     }
     const limits = resolveRequestLimits(options);
+    const subtitleFetchImpl = options.subtitleFetchImpl || fetchImpl;
+    if (typeof subtitleFetchImpl !== "function") {
+      throw providerError("SUBTITLE_INDEX_ERROR", "No subtitle fetch implementation is available.");
+    }
     const metadataResult = await fetchBilibiliMetadata(ref, {
       ...options,
       fetchImpl,
@@ -636,6 +641,7 @@ var YTD_BILIBILI_SUBTITLES = (() => {
     const index = await fetchSubtitleIndex(fetchImpl, identity, limits, options.now);
     const selected = await fetchSelectedSubtitle(
       fetchImpl,
+      subtitleFetchImpl,
       identity,
       options.preferredLanguages,
       index,

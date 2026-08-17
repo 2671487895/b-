@@ -164,6 +164,31 @@ test("fetches a single-part transcript and never reads cookies", async () => {
   }
 });
 
+test("can fetch a signed subtitle resource through a supplied CORS-safe transport", async () => {
+  const apiCalls = [];
+  const subtitleCalls = [];
+  const result = await provider.fetchBilibiliTranscript(ref(), {
+    fetchImpl: async (url, init) => {
+      apiCalls.push({ url, init });
+      if (url.includes("/x/web-interface/view")) {
+        return jsonResponse(metadata([{ page: 1, cid: 111 }]));
+      }
+      if (url.includes("/x/web-interface/nav")) return jsonResponse(wbiNavPayload());
+      if (url.includes("/x/player/wbi/v2")) return jsonResponse(indexPayload());
+      throw new Error(`Unexpected page API URL: ${url}`);
+    },
+    subtitleFetchImpl: async (url, init) => {
+      subtitleCalls.push({ url, init });
+      return jsonResponse(subtitleBody("Fetched by service worker"));
+    },
+  });
+  assert.equal(result.transcriptText, "Fetched by service worker");
+  assert.equal(subtitleCalls.length, 1);
+  assert.match(subtitleCalls[0].url, /^https:\/\/aisubtitle\.hdslb\.com\//);
+  assert.equal(apiCalls.some((call) => call.url.includes("hdslb.com/subtitle")), false);
+  assertRequestSecurity(apiCalls);
+});
+
 test("signs the WBI subtitle index with rotating navigation keys", async () => {
   const urls = [];
   const result = await provider.fetchBilibiliTranscript(ref(2), {
