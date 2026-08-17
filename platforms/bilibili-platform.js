@@ -1,5 +1,5 @@
 /**
- * Pure Bilibili URL and identity adapter.
+ * Pure BV-only Bilibili URL and identity adapter.
  *
  * This module deliberately performs no network or DOM access. A later page
  * adapter/provider can resolve a stable cid and pass it to
@@ -11,7 +11,6 @@ var YTD_BILIBILI_PLATFORM = (() => {
     "m.bilibili.com",
   ]);
   const BV_ID = /^BV[A-Za-z0-9]{10}$/;
-  const AV_ID = /^av([1-9]\d*)$/i;
 
   function positiveInteger(value) {
     if (value === null || value === undefined || value === "") return null;
@@ -22,8 +21,7 @@ var YTD_BILIBILI_PLATFORM = (() => {
   function normalizeVideoId(value) {
     const raw = String(value || "").trim();
     if (BV_ID.test(raw)) return `BV${raw.slice(2)}`;
-    const avMatch = raw.match(AV_ID);
-    return avMatch ? `av${Number(avMatch[1])}` : null;
+    return null;
   }
 
   function parseBilibiliUrl(value) {
@@ -52,8 +50,7 @@ var YTD_BILIBILI_PLATFORM = (() => {
 
     const videoId =
       normalizeVideoId(parsed.videoId) ||
-      normalizeVideoId(parsed.bvid) ||
-      normalizeVideoId(parsed.aid && `av${parsed.aid}`);
+      normalizeVideoId(parsed.bvid);
     if (!videoId) return null;
 
     // Resolved metadata may confirm the parsed URL identity, but it must not
@@ -61,25 +58,18 @@ var YTD_BILIBILI_PLATFORM = (() => {
     // video (or is malformed), so reject the resolution entirely.
     const resolvedVideoId = normalizeVideoId(resolved.videoId);
     if (resolvedVideoId && resolvedVideoId !== videoId) return null;
-    if (videoId.startsWith("BV")) {
-      const resolvedBvid = normalizeVideoId(resolved.bvid);
-      if (resolvedBvid && resolvedBvid !== videoId) return null;
-    } else {
-      const resolvedAid = normalizeVideoId(resolved.aid && `av${resolved.aid}`);
-      if (resolvedAid && resolvedAid !== videoId) return null;
-    }
+    const resolvedBvid = normalizeVideoId(resolved.bvid);
+    if (resolvedBvid && resolvedBvid !== videoId) return null;
 
     const page = positiveInteger(resolved.page) || positiveInteger(parsed.page) || 1;
     // cid is trusted platform metadata. Never inherit it from the parsed/input
     // identity, whose fields may ultimately originate in a user-controlled URL.
     const cid = positiveInteger(resolved.cid);
-    const isBvid = videoId.startsWith("BV");
-
     return Object.freeze({
       platform: "bilibili",
       videoId,
-      bvid: isBvid ? videoId : null,
-      aid: isBvid ? null : videoId.slice(2),
+      bvid: videoId,
+      aid: null,
       page,
       cid,
       partId: cid ? `cid:${cid}` : `p:${page}`,

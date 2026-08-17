@@ -66,7 +66,7 @@ test("registry continues detection when one adapter throws", () => {
   });
   registry.register(bilibili);
   assert.equal(
-    registry.detect("https://m.bilibili.com/video/av170001"),
+    registry.detect("https://m.bilibili.com/video/BV1xx411c7mD"),
     bilibili,
   );
 });

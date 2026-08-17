@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 
 const bilibili = require("../platforms/bilibili-platform.js");
 
-test("parseBilibiliUrl parses BV and av video URLs without network access", () => {
+test("parseBilibiliUrl parses BV video URLs without network access", () => {
   const bv = bilibili.parseBilibiliUrl(
     "https://www.bilibili.com/video/BV1xx411c7mD?p=2&cid=123&utm_source=test",
   );
@@ -16,13 +16,6 @@ test("parseBilibiliUrl parses BV and av video URLs without network access", () =
     cid: null,
     partId: "p:2",
   });
-
-  const av = bilibili.parseBilibiliUrl(
-    "https://m.bilibili.com/video/av170001",
-  );
-  assert.equal(av.videoId, "av170001");
-  assert.equal(av.aid, "170001");
-  assert.equal(av.page, 1);
 });
 
 test("parseBilibiliUrl rejects non-video, foreign, and malformed URLs", () => {
@@ -42,6 +35,10 @@ test("parseBilibiliUrl rejects non-video, foreign, and malformed URLs", () => {
   );
   assert.equal(
     bilibili.parseBilibiliUrl("https://bilibili.com/video/BV1xx411c7mD"),
+    null,
+  );
+  assert.equal(
+    bilibili.parseBilibiliUrl("https://m.bilibili.com/video/av170001"),
     null,
   );
 });
@@ -104,7 +101,7 @@ test("trusted resolution cannot replace the parsed video identity", () => {
   );
   assert.equal(
     bilibili.resolveBilibiliVideoIdentity(parsed, {
-      videoId: "av170001",
+      videoId: "BV1Q541167Qg",
       cid: 987654,
     }),
     null,
@@ -119,14 +116,6 @@ test("trusted resolution cannot replace the parsed video identity", () => {
   assert.equal(confirmed.videoId, parsed.videoId);
   assert.equal(confirmed.page, 3);
   assert.equal(confirmed.cid, 987654);
-
-  const parsedAv = bilibili.parseBilibiliUrl(
-    "https://m.bilibili.com/video/av170001",
-  );
-  assert.equal(
-    bilibili.resolveBilibiliVideoIdentity(parsedAv, { aid: 170002 }),
-    null,
-  );
 });
 
 test("canonical and timestamp URLs retain the selected part and drop tracking", () => {
