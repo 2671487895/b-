@@ -72,6 +72,37 @@ function assertRequestSecurity(calls) {
   }
 }
 
+test("fetchBilibiliMetadata resolves the current part without requesting subtitles", async () => {
+  const calls = [];
+  const result = await provider.fetchBilibiliMetadata(ref(2), {
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return jsonResponse(
+        metadata([
+          { page: 1, cid: 111, part: "P1", duration: 60 },
+          { page: 2, cid: 222, part: "P2", duration: 70 },
+        ]),
+      );
+    },
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.identity.cid, 222);
+  assert.deepEqual(result.metadata, {
+    title: "Algorithms",
+    description: "Course",
+    channelName: "Teacher",
+    duration: 70,
+    part: "P2",
+    pages: [
+      { page: 1, cid: 111, part: "P1", duration: 60 },
+      { page: 2, cid: 222, part: "P2", duration: 70 },
+    ],
+  });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/x\/web-interface\/view/);
+  assertRequestSecurity(calls);
+});
+
 test("fetches a single-part transcript and never reads cookies", async () => {
   const calls = [];
   const originalDocument = global.document;

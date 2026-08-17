@@ -1,8 +1,8 @@
 /**
  * CONTENT SCRIPT
  *
- * This script runs ON the YouTube page itself. It can see and modify
- * the YouTube page DOM (the HTML elements).
+ * This script runs on supported video pages. Platform-specific Bilibili DOM
+ * and network behavior is delegated to the page adapter loaded before it.
  *
  * It handles:
  * 1. Extracting video info (title, channel name) from the page
@@ -18,6 +18,30 @@ const debugLog = (...args) => {
   if (DEBUG) console.log(...args);
 };
 
+const bilibiliPageAdapter = globalThis.YTD_BILIBILI_PAGE_ADAPTER || null;
+
+function isBilibiliVideoPage() {
+  return Boolean(bilibiliPageAdapter?.matchesCurrentPage?.());
+}
+
+function isSupportedVideoPage() {
+  return window.location.pathname.includes("/watch") || isBilibiliVideoPage();
+}
+
+function getPageVideoElement() {
+  return isBilibiliVideoPage()
+    ? bilibiliPageAdapter.findVideoElement()
+    : document.querySelector("video.html5-main-video");
+}
+
+function getPagePlayerContainer() {
+  return isBilibiliVideoPage()
+    ? bilibiliPageAdapter.findPlayerContainer()
+    : document.querySelector(
+        "#movie_player.html5-video-player, #movie_player, .html5-video-player",
+      );
+}
+
 // ============================================================
 // GLOBAL STATE
 // ============================================================
@@ -30,6 +54,7 @@ let ytdDigestButton = null;
 let digestButtonObserver = null;
 let digestButtonReconcileTimer = null;
 let digestButtonResizeListenerAdded = false;
+let bilibiliNavigationUnsubscribe = null;
 
 // ============================================================
 // INITIALIZATION
@@ -54,6 +79,12 @@ function init() {
   // (YouTube is an SPA, so elements appear/disappear as you navigate)
   setupButtonObserver();
   setupDigestButtonResizeListener();
+  if (isBilibiliVideoPage() && !bilibiliNavigationUnsubscribe) {
+    bilibiliNavigationUnsubscribe = bilibiliPageAdapter.subscribeNavigation(() => {
+      scheduleDigestButtonReconciliation();
+      tryInjectNoteButton();
+    });
+  }
 }
 
 /**
@@ -62,7 +93,7 @@ function init() {
  * after navigation, so a single immediate attempt can miss it.
  */
 function tryInjectNoteButton() {
-  if (!window.location.pathname.includes("/watch")) return;
+  if (!isSupportedVideoPage()) return;
 
   // Clear any existing retry so we don't stack timers
   if (ytdNoteButtonRetryTimer) {
@@ -75,9 +106,7 @@ function tryInjectNoteButton() {
 
   function attempt() {
     attempts++;
-    const playerContainer = document.querySelector(
-      "#movie_player.html5-video-player, #movie_player, .html5-video-player",
-    );
+    const playerContainer = getPagePlayerContainer();
 
     if (playerContainer) {
       injectNoteButton();
@@ -125,6 +154,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   debugLog("[YouTube Digest Content] Received message:", message.action, message);
 
   if (message.action === "getVideoInfo") {
+    if (isBilibiliVideoPage()) {
+      bilibiliPageAdapter
+        .getVideoInfo()
+        .then(sendResponse)
+        .catch((error) =>
+          sendResponse({ success: false, error: error.code || error.message }),
+        );
+      return true;
+    }
     // Read video title and channel name from the page
     const info = extractVideoInfo();
     debugLog("[YouTube Digest Content] Returning video info:", info);
@@ -139,6 +177,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === "getCurrentTime") {
+    if (isBilibiliVideoPage()) {
+      const state = bilibiliPageAdapter.getPlaybackState();
+      sendResponse({
+        currentTime: Math.floor(state.currentTime),
+        duration: state.duration,
+        paused: state.paused,
+      });
+      return false;
+    }
     // Return the current video playback time (used by auto-scroll)
     const video = document.querySelector("video.html5-main-video");
     sendResponse({
@@ -151,9 +198,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === "seekTo") {
     // Jump the video to a specific timestamp
     debugLog("[YouTube Digest Content] Seeking to:", message.seconds);
+    if (isBilibiliVideoPage()) {
+      bilibiliPageAdapter
+        .seekTo(message.seconds)
+        .then(sendResponse)
+        .catch((error) =>
+          sendResponse({ success: false, error: error.code || error.message }),
+        );
+      return true;
+    }
     seekToTimestamp(message.seconds);
     sendResponse({ success: true });
     return false;
+  }
+
+  if (message.action === "fetchBilibiliTranscript") {
+    if (!isBilibiliVideoPage()) {
+      sendResponse({ success: false, error: "NOT_BILIBILI_VIDEO" });
+      return false;
+    }
+    bilibiliPageAdapter
+      .fetchTranscript()
+      .then(sendResponse)
+      .catch((error) =>
+        sendResponse({ success: false, error: error.code || error.message }),
+      );
+    return true;
   }
 
   if (message.action === "showNoteSavedFeedback") {
@@ -196,6 +266,9 @@ function isVisibleDigestHost(element) {
  * button group inside the visible action row for the current video.
  */
 function findDigestButtonHost() {
+  if (isBilibiliVideoPage()) {
+    return bilibiliPageAdapter.findDigestButtonHost();
+  }
   const primaryActionRows = Array.from(
     document.querySelectorAll("ytd-watch-metadata #actions-inner"),
   );
@@ -307,7 +380,7 @@ function injectDigestButton() {
     document.querySelectorAll("#ytd-digest-button"),
   );
 
-  if (!window.location.pathname.includes("/watch")) {
+  if (!isSupportedVideoPage()) {
     existingButtons.forEach((button) => button.remove());
     ytdDigestButton = null;
     return false;
@@ -374,7 +447,7 @@ function setupButtonObserver() {
 
   digestButtonObserver = new MutationObserver(() => {
     // Check if we need to inject the buttons
-    if (window.location.pathname.includes("/watch")) {
+    if (isSupportedVideoPage()) {
       scheduleDigestButtonReconciliation();
       if (!ytdNoteButton || !ytdNoteButton.isConnected) {
         tryInjectNoteButton();
@@ -400,7 +473,7 @@ function setupButtonObserver() {
  */
 function injectNoteButton() {
   // Don't inject if we're not on a video page
-  if (!window.location.pathname.includes("/watch")) return;
+  if (!isSupportedVideoPage()) return;
 
   // Don't inject if button already exists and is properly tracked.
   // If a stale button exists (e.g., from a previous content-script instance),
@@ -415,11 +488,7 @@ function injectNoteButton() {
 
   // Find the video player container. YouTube rebuilds this dynamically, so
   // we try the most common selectors.
-  const playerContainer = document.querySelector(
-    "#movie_player.html5-video-player, " +
-      "#movie_player, " +
-      ".html5-video-player",
-  );
+  const playerContainer = getPagePlayerContainer();
 
   if (!playerContainer) {
     debugLog(
@@ -544,7 +613,7 @@ function resetNoteButtonTimer() {
  * in an input field.
  */
 function handleNoteKeyboardShortcut(e) {
-  if (!window.location.pathname.includes("/watch")) return;
+  if (!isSupportedVideoPage()) return;
   if (e.key !== "n" && e.key !== "N") return;
 
   // Ignore if the user is typing in an input/textarea/contenteditable
@@ -574,7 +643,7 @@ function handleNoteKeyboardShortcut(e) {
 async function saveCurrentNote() {
   debugLog("[YouTube Digest] Saving note");
 
-  const video = document.querySelector("video.html5-main-video");
+  const video = getPageVideoElement();
   if (!video) {
     console.error("[YouTube Digest] No video element found");
     return;
@@ -582,8 +651,17 @@ async function saveCurrentNote() {
 
   // Go back 3 seconds to capture what was just said (user reacts after hearing it)
   const currentTime = Math.max(0, Math.floor(video.currentTime) - 3);
-  const videoInfo = extractVideoInfo();
-  const videoId = new URLSearchParams(window.location.search).get("v");
+  let videoInfo = extractVideoInfo();
+  let videoId = new URLSearchParams(window.location.search).get("v");
+  if (isBilibiliVideoPage()) {
+    try {
+      videoInfo = await bilibiliPageAdapter.getVideoInfo();
+      videoId = videoInfo.identity?.bvid || null;
+    } catch (error) {
+      console.error("[YouTube Digest] Could not resolve Bilibili metadata", error);
+      return;
+    }
+  }
 
   const noteButton = ytdNoteButton;
   const originalContent = noteButton ? noteButton.innerHTML : "";
@@ -770,7 +848,10 @@ function highlightKeyMoments(moments, videoDuration) {
  * which is the standard HTML5 way to seek in a video.
  */
 function seekToTimestamp(seconds) {
-  const video = document.querySelector("video.html5-main-video");
+  if (isBilibiliVideoPage()) {
+    return bilibiliPageAdapter.seekTo(seconds);
+  }
+  const video = getPageVideoElement();
   if (!video) {
     console.error("[YouTube Digest Content] No video element found for seek");
     return;

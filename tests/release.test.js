@@ -16,8 +16,45 @@ test("manifest uses minimized install-time permissions", () => {
   assert.equal(manifest.options_ui.page, "options.html");
   assert.ok(!manifest.permissions.includes("activeTab"));
   assert.ok(manifest.host_permissions.includes("https://api.deepseek.com/*"));
+  assert.ok(manifest.host_permissions.includes("https://www.bilibili.com/*"));
+  assert.ok(manifest.host_permissions.includes("https://api.bilibili.com/*"));
+  assert.ok(
+    manifest.host_permissions.includes("https://*.hdslb.com/*"),
+  );
+  assert.ok(
+    !manifest.host_permissions.includes("https://aisubtitle.hdslb.com/*"),
+  );
+  for (const forbidden of ["cookies", "webRequest", "<all_urls>"]) {
+    assert.ok(!manifest.permissions.includes(forbidden));
+    assert.ok(!manifest.host_permissions.includes(forbidden));
+  }
+  const contentEntry = manifest.content_scripts[0];
+  assert.ok(contentEntry.matches.includes("https://www.bilibili.com/video/*"));
+  assert.ok(contentEntry.matches.includes("https://m.bilibili.com/video/*"));
+  assert.deepEqual(contentEntry.js, [
+    "core/platform-registry.js",
+    "platforms/bilibili-platform.js",
+    "providers/bilibili-subtitles.js",
+    "platforms/bilibili-page-adapter.js",
+    "content.js",
+  ]);
   assert.equal(Object.hasOwn(manifest, "optional_host_permissions"), false);
   assert.equal(manifest.version, "1.1.5");
+});
+
+test("release allowlist includes every Bilibili content-script dependency", () => {
+  const releaseCheck = read("scripts/check-release.sh");
+  for (const file of [
+    "core/platform-registry.js",
+    "platforms/bilibili-platform.js",
+    "providers/bilibili-subtitles.js",
+    "platforms/bilibili-page-adapter.js",
+  ]) {
+    assert.ok(
+      releaseCheck.includes(`  "${file}"`),
+      `${file} must be in public_allowlist`,
+    );
+  }
 });
 
 test("release copy documents current scope without em dashes", () => {

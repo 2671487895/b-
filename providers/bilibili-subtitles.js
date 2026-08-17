@@ -338,6 +338,57 @@ var YTD_BILIBILI_SUBTITLES = (() => {
       : [];
   }
 
+  async function fetchBilibiliMetadata(ref, options = {}) {
+    const fetchImpl = options.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== "function") {
+      throw providerError("METADATA_HTTP_ERROR", "No fetch implementation is available.");
+    }
+    const limits = resolveRequestLimits(options);
+    const parsed = requireBvid(ref);
+    const metadata = await fetchMetadata(fetchImpl, parsed, limits);
+    if (metadata.bvid !== parsed.bvid) {
+      throw providerError(
+        "METADATA_API_ERROR",
+        "Bilibili metadata identity did not match the requested video.",
+      );
+    }
+    const pages = Array.isArray(metadata.pages) ? metadata.pages : [];
+    const page = pages.find((candidate) => Number(candidate?.page) === parsed.page);
+    const cid = Number(page?.cid);
+    if (!page || !Number.isSafeInteger(cid) || cid <= 0) {
+      throw providerError(
+        "PART_NOT_FOUND",
+        "The selected Bilibili part was not present in metadata.",
+      );
+    }
+    const identity = platform.resolveBilibiliVideoIdentity(parsed, {
+      bvid: metadata.bvid,
+      aid: metadata.aid,
+      page: Number(page.page),
+      cid,
+    });
+    if (!identity) {
+      throw providerError("METADATA_API_ERROR", "Bilibili metadata identity was invalid.");
+    }
+    return {
+      success: true,
+      identity,
+      metadata: {
+        title: String(metadata.title || ""),
+        description: String(metadata.desc || ""),
+        channelName: String(metadata.owner?.name || ""),
+        duration: Number(page.duration) || 0,
+        part: String(page.part || ""),
+        pages: pages.map((candidate) => ({
+          page: Number(candidate?.page) || 0,
+          cid: Number(candidate?.cid) || 0,
+          part: String(candidate?.part || ""),
+          duration: Number(candidate?.duration) || 0,
+        })),
+      },
+    };
+  }
+
   async function fetchSelectedSubtitle(
     fetchImpl,
     identity,
@@ -423,32 +474,11 @@ var YTD_BILIBILI_SUBTITLES = (() => {
       throw providerError("METADATA_HTTP_ERROR", "No fetch implementation is available.");
     }
     const limits = resolveRequestLimits(options);
-    const parsed = requireBvid(ref);
-    const metadata = await fetchMetadata(fetchImpl, parsed, limits);
-    if (metadata.bvid !== parsed.bvid) {
-      throw providerError(
-        "METADATA_API_ERROR",
-        "Bilibili metadata identity did not match the requested video.",
-      );
-    }
-    const pages = Array.isArray(metadata.pages) ? metadata.pages : [];
-    const page = pages.find((candidate) => Number(candidate?.page) === parsed.page);
-    const cid = Number(page?.cid);
-    if (!page || !Number.isSafeInteger(cid) || cid <= 0) {
-      throw providerError(
-        "PART_NOT_FOUND",
-        "The selected Bilibili part was not present in metadata.",
-      );
-    }
-    const identity = platform.resolveBilibiliVideoIdentity(parsed, {
-      bvid: metadata.bvid,
-      aid: metadata.aid,
-      page: Number(page.page),
-      cid,
+    const metadataResult = await fetchBilibiliMetadata(ref, {
+      ...options,
+      fetchImpl,
     });
-    if (!identity) {
-      throw providerError("METADATA_API_ERROR", "Bilibili metadata identity was invalid.");
-    }
+    const { identity, metadata } = metadataResult;
     const index = await fetchSubtitleIndex(fetchImpl, identity, limits);
     const selected = await fetchSelectedSubtitle(
       fetchImpl,
@@ -464,13 +494,7 @@ var YTD_BILIBILI_SUBTITLES = (() => {
     return {
       success: true,
       identity,
-      metadata: {
-        title: String(metadata.title || ""),
-        description: String(metadata.desc || ""),
-        channelName: String(metadata.owner?.name || ""),
-        part: String(page.part || ""),
-        duration: Number(page.duration) || 0,
-      },
+      metadata,
       transcript: selected.transcript,
       transcriptText,
       transcriptTextTimestamped,
@@ -487,6 +511,7 @@ var YTD_BILIBILI_SUBTITLES = (() => {
     selectSubtitleTrack,
     normalizeSubtitleUrl,
     resolveRequestLimits,
+    fetchBilibiliMetadata,
     fetchBilibiliTranscript,
   });
 })();

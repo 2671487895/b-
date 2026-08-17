@@ -7,6 +7,9 @@
   "permissions": ["sidePanel", "storage", "tabs", "scripting"],
   "host_permissions": [
     "https://www.youtube.com/*",
+    "https://www.bilibili.com/*",
+    "https://api.bilibili.com/*",
+    "https://*.hdslb.com/*",
     "https://api.supadata.ai/*",
     "https://api.deepseek.com/*"
   ],
@@ -30,8 +33,18 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://www.youtube.com/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://www.bilibili.com/video/*",
+        "https://m.bilibili.com/video/*"
+      ],
+      "js": [
+        "core/platform-registry.js",
+        "platforms/bilibili-platform.js",
+        "providers/bilibili-subtitles.js",
+        "platforms/bilibili-page-adapter.js",
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
