@@ -45,7 +45,9 @@ async function loadPromptSection(fileName, heading, variables = {}) {
     if (!response.ok) {
       throw new Error(`Could not load prompt file: ${fileName}`);
     }
-    markdown = await response.text();
+    // Extension files can be checked out with CRLF on Windows. Normalize the
+    // prompt source once so section and fenced-block parsing is platform-safe.
+    markdown = (await response.text()).replace(/\r\n?/g, "\n");
     promptFileCache.set(fileName, markdown);
   }
 
@@ -1630,6 +1632,7 @@ async function callAiTranslation(
 
 // Pure validators are exposed for the repository's Node tests only.
 globalThis.__YTD_TRANSLATION_TESTING__ = {
+  loadPromptSection,
   requestAiCompletion,
   callAiTranslation,
   validateTranscriptBatchRequest,

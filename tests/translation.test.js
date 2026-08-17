@@ -495,6 +495,22 @@ test("provider response reader rejects bodies over 2 MiB", async () => {
   assert.match(result.error, /2 MiB limit/);
 });
 
+test("prompt loader accepts CRLF markdown sections and fences", async () => {
+  const helpers = loadBackgroundHelpers({
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () =>
+        "# Prompt\r\n\r\n## System prompt\r\n\r\n```\r\nHello {name}.\r\n```\r\n",
+    }),
+  });
+  assert.equal(
+    await helpers.loadPromptSection("test.md", "System prompt", {
+      name: "Windows",
+    }),
+    "Hello Windows.",
+  );
+});
+
 test("DeepSeek retries one empty transcript JSON response without response_format", async () => {
   const requests = [];
   const helpers = loadBackgroundHelpers({
