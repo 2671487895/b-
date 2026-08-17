@@ -14,6 +14,7 @@
 // Import safe defaults and validation helpers. Secret keys live in
 // chrome.storage.local and are never part of the extension source.
 importScripts("settings.js");
+importScripts("platforms/bilibili-platform.js");
 
 const DEBUG = false;
 const AI_PROVIDER_IDLE_TIMEOUT_MS = 50_000;
@@ -269,11 +270,32 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
  * The original code only handled onUpdated, which is why the panel stayed
  * visible when switching to an already-loaded non-YouTube tab.
  */
+function isYouTubeVideoUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    if (url.protocol !== "https:" || url.hostname !== "www.youtube.com") {
+      return false;
+    }
+    return (
+      (url.pathname === "/watch" && !!url.searchParams.get("v")) ||
+      /^\/(?:shorts|embed)\/[^/]+/.test(url.pathname)
+    );
+  } catch (_error) {
+    return false;
+  }
+}
+
+function supportedPlatformForUrl(url) {
+  if (YTD_BILIBILI_PLATFORM.matchesUrl(url)) return "bilibili";
+  if (isYouTubeVideoUrl(url)) return "youtube";
+  return null;
+}
+
 function updatePanelForTab(tabId, url) {
-  const isYouTube = (url || "").startsWith("https://www.youtube.com");
+  const isSupportedVideo = supportedPlatformForUrl(url) !== null;
   // setOptions can reject if the tab just closed — ignore that harmlessly.
   chrome.sidePanel
-    .setOptions({ tabId, path: "sidepanel.html", enabled: isYouTube })
+    .setOptions({ tabId, path: "sidepanel.html", enabled: isSupportedVideo })
     .catch(() => {});
 }
 
@@ -304,7 +326,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // We need to return true to indicate we'll respond asynchronously
   if (message.action === "fetchTranscript") {
-    handleFetchTranscript(message.videoId)
+    handleTranscriptRequest(message)
       .then(sendResponse)
       .catch((err) => sendResponse({ error: err.message }));
     return true; // Keep the message channel open for async response
@@ -338,12 +360,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.action === "saveNote") {
     // Save a note at the current timestamp
-    handleSaveNote(
-      message.videoId,
-      message.timestamp,
-      message.videoTitle,
-      message.channelName,
-    )
+    handleSaveNote({ ...message, tabId: message.tabId ?? sender.tab?.id })
       .then(sendResponse)
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
@@ -351,7 +368,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.action === "getNotes") {
     // Get all saved notes
-    handleGetNotes(message.videoId)
+    handleGetNotes(message.videoId, message.cacheKey)
       .then(sendResponse)
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
@@ -460,44 +477,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     debugLog("[YouTube Digest BG] Relay request:", message.payload?.action);
     (async () => {
       try {
-        // Query specifically for YouTube tabs to avoid side panel context issues
-        // Try multiple query strategies to find the right tab
-        let tabs = await chrome.tabs.query({
-          active: true,
-          lastFocusedWindow: true,
-        });
-        debugLog(
-          "[YouTube Digest BG] Active tab in last focused window:",
-          tabs.length,
-          tabs[0]?.url,
-        );
-
-        // If no YouTube tab found, try broader query
-        if (!tabs[0] || !tabs[0].url?.includes("youtube.com")) {
-          tabs = await chrome.tabs.query({
-            url: "https://www.youtube.com/*",
-            active: true,
-          });
-          debugLog("[YouTube Digest BG] Active YouTube tabs:", tabs.length);
+        if (!Number.isInteger(message.tabId)) {
+          throw new Error("A bound video tabId is required.");
         }
+        const tab = await chrome.tabs.get(message.tabId);
+        const platform = supportedPlatformForUrl(tab?.url);
+        if (!platform) throw new Error("The bound tab is not a supported video.");
 
-        // Still nothing? Try any YouTube tab
-        if (!tabs[0]) {
-          tabs = await chrome.tabs.query({ url: "https://www.youtube.com/*" });
-          debugLog("[YouTube Digest BG] Any YouTube tabs:", tabs.length);
-        }
-
-        if (tabs[0]) {
-          debugLog(
-            "[YouTube Digest BG] Sending to tab:",
-            tabs[0].id,
-            "URL:",
-            tabs[0].url,
-          );
-          let response = await chrome.tabs.sendMessage(
-            tabs[0].id,
-            message.payload,
-          );
+        let response = await chrome.tabs.sendMessage(message.tabId, message.payload);
 
           // For getVideoInfo, PREFER YouTube's own player data over the
           // DOM scrape. The player's videoDetails is canonical: its `author`
@@ -507,8 +494,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // real channel ("Replit and Stripe"), and its description is
           // truncated while the box is collapsed. We fall back to the DOM
           // only for fields the player didn't provide.
-          if (message.payload?.action === "getVideoInfo") {
-            const playerInfo = await getPlayerVideoDetails(tabs[0].id);
+          if (
+            platform === "youtube" &&
+            message.payload?.action === "getVideoInfo"
+          ) {
+            const playerInfo = await getPlayerVideoDetails(message.tabId);
             if (playerInfo) {
               response = {
                 title: playerInfo.title || response?.title || "",
@@ -521,12 +511,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }
           }
 
-          debugLog("[YouTube Digest BG] Got response from content:", response);
-          sendResponse({ success: true, response });
-        } else {
-          debugLog("[YouTube Digest BG] No YouTube tab found");
-          sendResponse({ success: false, error: "No YouTube tab found" });
-        }
+        debugLog("[YouTube Digest BG] Got response from content:", response);
+        sendResponse({ success: true, response });
       } catch (err) {
         console.error("[YouTube Digest BG] Relay error:", err.message);
         sendResponse({ success: false, error: err.message });
@@ -578,6 +564,28 @@ async function getPlayerVideoDetails(tabId) {
 // ============================================================
 // TRANSCRIPT FETCHING VIA SUPADATA API
 // ============================================================
+
+async function getBoundVideoTab(tabId, expectedPlatform = null) {
+  if (!Number.isInteger(tabId)) throw new Error("A bound video tabId is required.");
+  const tab = await chrome.tabs.get(tabId);
+  const platform = supportedPlatformForUrl(tab?.url);
+  if (!platform || (expectedPlatform && platform !== expectedPlatform)) {
+    throw new Error("The bound tab is not the requested video platform.");
+  }
+  return { tab, platform };
+}
+
+async function handleTranscriptRequest(message) {
+  if (message.platform !== "bilibili") {
+    return handleFetchTranscript(message.videoId);
+  }
+
+  await getBoundVideoTab(message.tabId, "bilibili");
+  const response = await chrome.tabs.sendMessage(message.tabId, {
+    action: "fetchBilibiliTranscript",
+  });
+  return response;
+}
 
 /**
  * Fetches the transcript for a YouTube video using Supadata API.
@@ -1055,6 +1063,7 @@ function validateAndFixTimestamps(analysis, maxSeconds) {
  */
 async function handleGetVideoInfo(tabId) {
   try {
+    await getBoundVideoTab(tabId);
     const response = await chrome.tabs.sendMessage(tabId, {
       action: "getVideoInfo",
     });
@@ -1085,15 +1094,47 @@ async function handleGetVideoInfo(tabId) {
  * Saves a note at the current timestamp.
  * Fetches the transcript if needed, finds the relevant line, and cleans it up.
  */
-async function handleSaveNote(
-  videoId,
-  timestamp,
-  videoTitle,
-  channelName,
-) {
+async function handleSaveNote(message) {
   try {
-    const canonicalVideoUrl = YTD_SETTINGS.canonicalYouTubeUrl(videoId);
-    const safeTimestamp = Math.max(0, Math.floor(Number(timestamp) || 0));
+    const platform = message.platform === "bilibili" ? "bilibili" : "youtube";
+    const videoId = message.videoId;
+    const videoTitle = message.videoTitle;
+    const channelName = message.channelName;
+    const safeTimestamp = Math.max(0, Math.floor(Number(message.timestamp) || 0));
+    let videoRef = null;
+    let cacheKey = videoId;
+    let timestampedUrl;
+
+    if (platform === "bilibili") {
+      const { tab } = await getBoundVideoTab(message.tabId, "bilibili");
+      const tabRef = YTD_BILIBILI_PLATFORM.parseBilibiliUrl(tab.url);
+      if (
+        !tabRef ||
+        message.videoRef?.bvid !== tabRef.bvid ||
+        Number(message.videoRef?.page) !== tabRef.page
+      ) {
+        throw new Error("Bilibili videoRef does not match the bound tab.");
+      }
+      videoRef = YTD_BILIBILI_PLATFORM.resolveBilibiliVideoIdentity(
+        tabRef,
+        { bvid: tabRef.bvid, cid: message.videoRef?.cid, page: tabRef.page },
+      );
+      if (!videoRef?.cid) throw new Error("A resolved Bilibili videoRef is required.");
+      const trustedCacheKey = YTD_BILIBILI_PLATFORM.cacheKey(videoRef, {
+        cid: videoRef.cid,
+        page: videoRef.page,
+      });
+      if (message.cacheKey && message.cacheKey !== trustedCacheKey) {
+        throw new Error("Bilibili cacheKey does not match videoRef.");
+      }
+      cacheKey = trustedCacheKey;
+      timestampedUrl = YTD_BILIBILI_PLATFORM.buildTimestampUrl(
+        videoRef,
+        safeTimestamp,
+      );
+    } else {
+      timestampedUrl = `${YTD_SETTINGS.canonicalYouTubeUrl(videoId)}&t=${safeTimestamp}s`;
+    }
 
     // First, try to get the transcript from the digest cache. The side panel
     // saves digests to chrome.storage.LOCAL — this used to look in
@@ -1101,9 +1142,9 @@ async function handleSaveNote(
     // refetched the transcript from Supadata on every saved note.
     let transcript = null;
     try {
-      const cached = await chrome.storage.local.get(`digest_${videoId}`);
-      if (cached[`digest_${videoId}`]?.transcript) {
-        transcript = cached[`digest_${videoId}`].transcript;
+      const cached = await chrome.storage.local.get(`digest_${cacheKey}`);
+      if (cached[`digest_${cacheKey}`]?.transcript) {
+        transcript = cached[`digest_${cacheKey}`].transcript;
         debugLog("[YouTube Digest] Using cached transcript for note");
       }
     } catch (e) {
@@ -1112,11 +1153,21 @@ async function handleSaveNote(
 
     // If no cached transcript, fetch it
     if (!transcript) {
-      const transcriptResult = await handleFetchTranscript(videoId);
+      const transcriptResult =
+        platform === "bilibili"
+          ? await handleTranscriptRequest({
+              platform,
+              videoRef,
+              tabId: message.tabId,
+            })
+          : await handleFetchTranscript(videoId);
       if (!transcriptResult.success) {
         return { success: false, error: "Could not fetch transcript" };
       }
       transcript = transcriptResult.transcript;
+    }
+    if (!Array.isArray(transcript) || transcript.length === 0) {
+      return { success: false, error: "Could not fetch transcript" };
     }
 
     // Find the transcript line at the current timestamp
@@ -1199,13 +1250,20 @@ async function handleSaveNote(
     const seconds = safeTimestamp % 60;
     const formattedTimestamp = `${minutes}:${String(seconds).padStart(2, "0")}`;
 
-    // Create timestamped URL
-    const timestampedUrl = `${canonicalVideoUrl}&t=${safeTimestamp}s`;
-
     // Create the note object
     const note = {
       id: `note_${Date.now()}`,
       videoId: videoId,
+      platform,
+      cacheKey,
+      ...(platform === "bilibili"
+        ? {
+            videoRef,
+            bvid: videoRef.bvid,
+            cid: videoRef.cid,
+            page: videoRef.page,
+          }
+        : {}),
       videoTitle:
         typeof videoTitle === "string"
           ? videoTitle.slice(0, 500)
@@ -1214,7 +1272,7 @@ async function handleSaveNote(
         typeof channelName === "string" ? channelName.slice(0, 300) : "",
       timestamp: formattedTimestamp,
       timestampSeconds: safeTimestamp,
-      timestampedUrl: timestampedUrl,
+      timestampedUrl,
       text: cleanedText,
       rawText: matchedLine.text,
       createdAt: Date.now(),
@@ -1332,12 +1390,14 @@ async function saveNoteToStorage(note) {
 /**
  * Gets notes from storage, optionally filtered by video ID
  */
-async function handleGetNotes(videoId) {
+async function handleGetNotes(videoId, cacheKey) {
   try {
     const result = await chrome.storage.local.get("ytd_notes");
     let notes = result.ytd_notes || [];
 
-    if (videoId) {
+    if (cacheKey) {
+      notes = notes.filter((n) => n.cacheKey === cacheKey);
+    } else if (videoId) {
       notes = notes.filter((n) => n.videoId === videoId);
     }
 

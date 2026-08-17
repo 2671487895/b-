@@ -653,10 +653,19 @@ async function saveCurrentNote() {
   const currentTime = Math.max(0, Math.floor(video.currentTime) - 3);
   let videoInfo = extractVideoInfo();
   let videoId = new URLSearchParams(window.location.search).get("v");
+  let platform = "youtube";
+  let videoRef = null;
+  let cacheKey = videoId;
   if (isBilibiliVideoPage()) {
     try {
       videoInfo = await bilibiliPageAdapter.getVideoInfo();
       videoId = videoInfo.identity?.bvid || null;
+      platform = "bilibili";
+      videoRef = videoInfo.identity;
+      cacheKey = globalThis.YTD_BILIBILI_PLATFORM.cacheKey(videoRef, {
+        cid: videoRef?.cid,
+        page: videoRef?.page,
+      });
     } catch (error) {
       console.error("[YouTube Digest] Could not resolve Bilibili metadata", error);
       return;
@@ -675,6 +684,9 @@ async function saveCurrentNote() {
   try {
     const result = await chrome.runtime.sendMessage({
       action: "saveNote",
+      platform,
+      videoRef,
+      cacheKey,
       videoId: videoId,
       timestamp: currentTime,
       videoTitle: videoInfo.title,
